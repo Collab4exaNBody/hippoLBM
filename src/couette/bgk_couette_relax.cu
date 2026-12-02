@@ -65,6 +65,7 @@ class CollisionBGKCouetteRelax : public OperatorNode {
            DocString{"Defines the computational domain and its properties for the LBM simulation."});
   ADD_SLOT(onika::math::Vec3d, U_inf, INPUT, REQUIRED,
            DocString{"Physical velocity used to derive the external force term at the lower boundary (k = 0)."});
+  ADD_SLOT(double, gamma, INPUT, 1.0, DocString{"Reduce fluid force body."});
   ADD_SLOT(
       onika::math::Vec3d, U_sup, INPUT, REQUIRED,
       DocString{
@@ -100,7 +101,7 @@ class CollisionBGKCouetteRelax : public OperatorNode {
     onika::math::Vec3d Uc_inf = convert_velocity<LBM_UNITS>(*U_inf, params);
     onika::math::Vec3d Uc_sup = convert_velocity<LBM_UNITS>(*U_sup, params);
     onika::math::Vec3d dU = (Uc_sup - Uc_inf) / Lz;
-    FextCouetteFunc fext = {grid, Uc_inf, dU, 1. / params.tau_};
+    FextCouetteFunc fext = {grid, Uc_inf, dU, (*gamma) / params.tau_};
     bgk<Q, Traversal::Real, FextCouetteFunc> func = {ptr, fext, pm1, pobst, pf, pm0, params.tau_};
     // run kernel over the lbm grid
     parallel_for_simple(size, func, parallel_execution_context("bgk_couette_relax"));
