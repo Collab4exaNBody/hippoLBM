@@ -284,9 +284,11 @@ inline bool equal_rel_tol(double a, double b, double rel_tol) {
  * @param comm   MPI communicator (will be converted into a Cartesian communicator).
  * @param use_periodic Whether to respect periodicity when partitioning (default: true).
  *                     Use false if you will refined the grid after.
+ * @param requested_dims MPI ranks per dimension, 0 = chosen by MPI_Dims_create (default: all 0).
  * @return SubGridConfig Subdomain configuration for the current MPI rank.
  */
-SubGridConfig load_balancing(const GridConfig& grid, MPI_Comm comm, bool use_periodic = true) {
+SubGridConfig load_balancing(const GridConfig& grid, MPI_Comm comm, bool use_periodic = true,
+                             onika::math::IJK requested_dims = {0, 0, 0}) {
   using onika::lout;
 
   auto& [grid_size, bounds, periodic, bounce_back_planes] = grid;
@@ -318,8 +320,26 @@ SubGridConfig load_balancing(const GridConfig& grid, MPI_Comm comm, bool use_per
   MPI_Comm_rank(comm, &mpi_rank);
   MPI_Comm_size(comm, &mpi_size);
 
+  mpi_dims[0] = requested_dims.i;
+  mpi_dims[1] = requested_dims.j;
+  mpi_dims[2] = requested_dims.k;
+  int fixed = 1;
+  bool all_fixed = true;
   for (int dim = 0; dim < hippoLBMGridConfig::dim; dim++) {
-    mpi_dims[dim] = 0;  // do not remove it
+    if (mpi_dims[dim] < 0) {
+      lout << "[Error, load_balancing] negative MPI dimension: " << mpi_dims[dim] << std::endl;
+      std::exit(EXIT_FAILURE);
+    }
+    if (mpi_dims[dim] > 0) {
+      fixed *= mpi_dims[dim];
+    } else {
+      all_fixed = false;
+    }
+  }
+  if ((mpi_size % fixed) != 0 || (all_fixed && fixed != mpi_size)) {
+    lout << "[Error, load_balancing] the requested MPI dimensions [" << requested_dims.i << "," << requested_dims.j
+         << "," << requested_dims.k << "] are not compatible with " << mpi_size << " MPI processes" << std::endl;
+    std::exit(EXIT_FAILURE);
   }
   MPI_Dims_create(mpi_size, hippoLBMGridConfig::dim, mpi_dims.data());
   MPI_Cart_create(comm, hippoLBMGridConfig::dim, mpi_dims.data(), periods.data(), true, &MPI_COMM_CART);
