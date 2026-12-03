@@ -1,6 +1,7 @@
 #pragma once
 #include <mpi.h>
 #include <onika/cuda/cuda_context.h>
+#include <onika/parallel/parallel_execution_context.h>
 
 #include <cstring>
 #include <filesystem>
@@ -15,9 +16,8 @@
 
 namespace hippoLBM {
 
-/** @brief Casts a ghost communication's byte count to the `int` expected by MPI_Isend/Irecv's
- * count parameter. Aborts with a clear message instead of silently truncating if a single
- * message is larger than INT_MAX bytes (MPI_Isend/Irecv take `int count`, not `uint64_t`). */
+// Casts a byte count to the `int` MPI_Isend/Irecv expect; aborts instead of silently truncating
+// if a message exceeds INT_MAX bytes.
 inline int ghost_comm_mpi_count(uint64_t nb_bytes) {
   if (nb_bytes > uint64_t(std::numeric_limits<int>::max())) {
     std::cerr << "[ghost_manager] Error: a single ghost communication is " << nb_bytes
@@ -28,61 +28,52 @@ inline int ghost_comm_mpi_count(uint64_t nb_bytes) {
   return static_cast<int>(nb_bytes);
 }
 
-/**
- * @brief A manager for ghost cell communication between processes.
- * @tparam N The number of data elements per point.
- * @tparam DIM The dimension of the communication box.
- */
+#if defined(ONIKA_CUDA_VERSION) || defined(ONIKA_HIP_VERSION)
+// Ghost buffers are plain device memory (hippoLBM::CudaDeviceBuffer in comm.hpp): not host
+// accessible, so abort clearly if GPU execution is disabled instead of faulting silently.
+inline void check_gpu_enabled_for_ghost_buffers(onika::parallel::ParallelExecutionContext* pec) {
+  if (pec->m_cuda_ctx == nullptr) {
+    std::cerr << "[ghost_manager] Error: ghost communication buffers are allocated in GPU device memory, "
+                 "but GPU execution is disabled for this operator (gpu_enabled: false). Device memory "
+                 "cannot be accessed from host/OpenMP pack/unpack kernels. Enable GPU execution "
+                 "(gpu_enabled: true) or rebuild hippoLBM without CUDA/HIP support."
+              << std::endl;
+    MPI_Abort(MPI_COMM_WORLD, EXIT_FAILURE);
+  }
+}
+#endif
+
+// Manages all ghost cell communications (one LBMGhostComm per neighbor) for a field.
 template <int Components>
 struct LBMGhostManager {
   using ParExecSpace3d = onika::parallel::ParallelExecutionSpace<3>;
-  std::vector<LBMGhostComm<Components>> data_;  ///< Vector of ghost communications.
-  std::vector<MPI_Request> request_;            ///< Vector of MPI requests.
-  int count_request_ = 0;                       ///< count number of request
+  std::vector<LBMGhostComm<Components>> data_;
+  std::vector<MPI_Request> request_;
+  int count_request_ = 0;
 
   void debug_print_comm() {
     onika::lout << "Debug Print Comms, number of comms" << data_.size() << " Components: " << Components << std::endl;
     for (auto it : data_) it.debug_print_comm();
   }
 
-  /**
-   * @brief Get the number of ghost communications.
-   * @return The number of ghost communications.
-   */
   uint64_t get_size() { return data_.size(); }
-
-  /**
-   * @brief Add a send and receive communication pair to the manager.
-   * @param s The send communication.
-   * @param r The receive communication.
-   */
   void add_comm(LBMComm<Components>& s, LBMComm<Components>& r) { data_.push_back(LBMGhostComm(s, r)); }
 
-  /** @brief Reset the ghost manager. */
   void reset() {
     data_.resize(0);
     resize_request();
   }
 
-  /**
-   * @brief Resize the MPI request vector based on the number of ghost communications.
-   */
   void resize_request() {
     const uint64_t nb_request = this->get_size() * 2;
     request_.resize(nb_request);
   }
 
-  /**
-   * @brief Wait for all MPI requests to complete.
-   */
   void wait_all() {
     MPI_Waitall(count_request_ /* request_.size() */, request_.data(), MPI_STATUSES_IGNORE);
     count_request_ = 0;
   }
 
-  /**
-   * @brief Initiate non-blocking receives for ghost cell data.
-   */
   void do_recv() {
     int mpi_rank;
     MPI_Comm_rank(MPI_COMM_WORLD, &mpi_rank);
@@ -107,11 +98,6 @@ struct LBMGhostManager {
     }
   }
 
-  /**
-   * @brief Unpack received ghost cell data into the mesh.
-   * @param mesh Pointer to the mesh data.
-   * @param mesh_box The box representing the mesh.
-   */
   template <typename ParExecCtxFunc>
   void do_unpack(FieldView<Components>& mesh, Box3D& mesh_box, ParExecCtxFunc& par_exec_ctx) {
     for (auto& it : this->data_) {
@@ -122,17 +108,16 @@ struct LBMGhostManager {
       unpacker<Components> unpack = {mesh, wrecv, recv.get_box(), mesh_box};
       // Define cuda/omp grid
       ParExecSpace3d parallel_range = set(recv.get_box());
+      auto* pec = par_exec_ctx("unpack");
+#if defined(ONIKA_CUDA_VERSION) || defined(ONIKA_HIP_VERSION)
+      check_gpu_enabled_for_ghost_buffers(pec);
+#endif
       // Run kernel
-      parallel_for(parallel_range, unpack, par_exec_ctx("unpack"));
+      parallel_for(parallel_range, unpack, pec);
     }
     ONIKA_CU_DEVICE_SYNCHRONIZE();
   }
 
-  /**
-   * @brief Pack and send ghost cell data from the mesh.
-   * @param mesh Pointer to the mesh data.
-   * @param mesh_box The box representing the mesh.
-   */
   template <typename ParExecCtxFunc>
   void do_pack_send(FieldView<Components>& mesh, Box3D& mesh_box, ParExecCtxFunc& par_exec_ctx) {
     int mpi_rank;
@@ -146,8 +131,12 @@ struct LBMGhostManager {
       packer<Components> pack = {wsend, mesh, send.get_box(), mesh_box};
       // Define cuda/omp grid
       ParExecSpace3d parallel_range = set(send.get_box());
+      auto* pec = par_exec_ctx("pack");
+#if defined(ONIKA_CUDA_VERSION) || defined(ONIKA_HIP_VERSION)
+      check_gpu_enabled_for_ghost_buffers(pec);
+#endif
       // Run kernel
-      parallel_for(parallel_range, pack, par_exec_ctx("pack"));
+      parallel_for(parallel_range, pack, pec);
     }
     ONIKA_CU_DEVICE_SYNCHRONIZE();
 
@@ -167,10 +156,7 @@ struct LBMGhostManager {
   }
 };
 
-/** @brief Write communication data to files for debugging purposes.
- * @param ghost_manager The ghost manager containing the communication data to be written.
- * @tparam Components The number of data elements per point in the ghost communications.
- */
+// Dumps each rank's communication table to a debug file.
 template <int Components>
 void write_comm(LBMGhostManager<Components>& ghost_manager) {
   auto& comms = ghost_manager.data_;
