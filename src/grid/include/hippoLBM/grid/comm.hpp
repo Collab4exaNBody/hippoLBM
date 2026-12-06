@@ -33,8 +33,8 @@ using vector_t = onika::memory::CudaMMVector<T>;
  */
 template <int Components>
 struct LBMComm {
-  int dest_;  ///< The destination process ID.
-  int tag_;   ///< The MPI communication tag.
+  int dest_ = -1;  ///< The destination process ID.
+  int tag_ = 0;    ///< The MPI communication tag.
   Box3D box_;
   vector_t<double> data_;  ///< The communication buffer.
 

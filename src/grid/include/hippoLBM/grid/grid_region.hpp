@@ -19,6 +19,7 @@ under the License.
 
 #pragma once
 
+#include <onika/cuda/stl_adaptors.h>
 #include <onika/math/basic_types_def.h>
 
 #include <hippoLBM/grid/grid.hpp>

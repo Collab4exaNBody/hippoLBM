@@ -21,6 +21,7 @@ under the License.
 
 #include <hippoLBM/core/box3d.hpp>
 #include <hippoLBM/grid/bounce_back_manager.hpp>
+#include <hippoLBM/grid/decomposition.hpp>
 #include <hippoLBM/grid/ghost_manager.hpp>
 #include <hippoLBM/grid/grid.hpp>
 
@@ -36,6 +37,9 @@ struct LBMDomain {
   onika::math::IJK MPI_coord_;      //< The MPI coordinates of the current process in the Cartesian communicator.
   onika::math::IJK MPI_grid_size_;  //< The size of the MPI grid in terms of the number of processes in each dimension.
   std::array<bool, 3> periodic_;    //< Periodicity flags along each axis.
+  std::vector<Block> blocks_;       //< Subdomain of every rank.
+  MPI_Comm comm_ = MPI_COMM_WORLD;  //< Communicator indexing blocks_.
+  std::array<bool, 2 * DIM_MAX> bounce_back_planes_{};  //< Active bounce-back planes.
 
   LBMDomain() : domain_size_{0, 0, 0}, MPI_coord_{0, 0, 0}, MPI_grid_size_{1, 1, 1}, periodic_{false, false, false} {};
 

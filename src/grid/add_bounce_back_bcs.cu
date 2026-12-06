@@ -70,6 +70,7 @@ class AddBounceBackBCs : public OperatorNode {
         MPI_Abort(MPI_COMM_WORLD, EXIT_FAILURE);
       }
       active_planes[plane_idx] = true;
+      domain->bounce_back_planes_[plane_idx] = true;
     }
     *has_bounce_back = !bounce_back_planes->empty();
 
