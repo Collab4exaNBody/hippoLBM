@@ -29,9 +29,6 @@ under the License.
 namespace hippoLBM {
 
 #if defined(ONIKA_CUDA_VERSION) || defined(ONIKA_HIP_VERSION)
-// RAII buffer in plain device memory (cudaMalloc/cudaFree), not Unified Memory: avoids page
-// migration and is what CUDA-aware MPI handles best via GPUDirect RDMA. Not host-dereferenceable
-// (see the gpu_enabled check in ghost_manager.hpp).
 template <typename T>
 struct CudaDeviceBuffer {
   T* ptr_ = nullptr;
