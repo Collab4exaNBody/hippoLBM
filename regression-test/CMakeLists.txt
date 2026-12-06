@@ -21,6 +21,7 @@ run_test(regression_lbm_cavite_wall)
 run_test(regression_lbm_diff_pressure)
 run_test(regression_lbm_diff_pressure_complex_test)
 run_test(regression_lbm_lid_driven_cavity)
+run_test(regression_lbm_rcb_rebalance)
 
 if(ONIKA_BUILD_hippo_couette)
   add_subdirectory(couette)
