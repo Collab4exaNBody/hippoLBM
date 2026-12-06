@@ -161,9 +161,10 @@ inline void write_pvtr(std::string basedir, std::string basename, size_t number_
     outFile << "      <PDataArray type=\"Float32\" Name=\"Y\"/>" << std::endl;
     outFile << "      <PDataArray type=\"Float32\" Name=\"Z\"/>" << std::endl;
     outFile << "    </PCoordinates>" << std::endl;
-    outFile << "     <PPointData Scalars=\"P OBST\"  Vectors=\"U\" >" << std::endl;
+    outFile << "     <PPointData Scalars=\"P OBST RANK\"  Vectors=\"U\" >" << std::endl;
     outFile << "       <PDataArray Name=\"P\" type=\"Float32\" NumberOfComponents=\"1\"/>" << std::endl;
     outFile << "       <PDataArray Name=\"OBST\" type=\"Float32\" NumberOfComponents=\"1\"/>" << std::endl;
+    outFile << "       <PDataArray Name=\"RANK\" type=\"Int32\" NumberOfComponents=\"1\"/>" << std::endl;
     outFile << "       <PDataArray Name=\"U\" type=\"Float32\" NumberOfComponents=\"3\"/>" << std::endl;
     // define your fields in external_paraview_fields
     external_paraview_fields.write_pvtr(outFile);
@@ -259,6 +260,18 @@ inline void write_vtr(std::string name, const LBMDomain& domain, LBMFieds& data,
   }
   outFile << std::endl;
   outFile << "          </DataArray>" << std::endl;
+
+  {
+    int rank;
+    MPI_Comm_rank(domain.comm_, &rank);
+    outFile << "          <DataArray type=\"Int32\" Name=\"RANK\" format=\"ascii\">" << std::endl;
+    std::stringstream paraview_stream_buffer;
+    const uint64_t n = local_box.number_of_points();
+    for (uint64_t i = 0; i < n; i++) paraview_stream_buffer << rank << " ";
+    outFile << paraview_stream_buffer.rdbuf();
+    outFile << std::endl;
+    outFile << "          </DataArray>" << std::endl;
+  }
 
   // define your fields in external_paraview_fields
   external_paraview_fields.write_vtr(grid, outFile);
