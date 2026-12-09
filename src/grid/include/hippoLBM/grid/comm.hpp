@@ -19,100 +19,118 @@ under the License.
 
 #pragma once
 
+#include <onika/cuda/cuda_context.h>
+#include <onika/cuda/cuda_error.h>
 #include <onika/cuda/stl_adaptors.h>
 
 #include <hippoLBM/core/box3d.hpp>
+#include <vector>
 
 namespace hippoLBM {
-template <typename T>
-using vector_t = onika::memory::CudaMMVector<T>;
 
-/**
- * @brief A communication container for sending and receiving data between processes.
- * @tparam Components The number of data elements per point.
- */
+#if defined(ONIKA_CUDA_VERSION) || defined(ONIKA_HIP_VERSION)
+template <typename T>
+struct CudaDeviceBuffer {
+  T* ptr_ = nullptr;
+  size_t size_ = 0;
+
+  CudaDeviceBuffer() = default;
+  CudaDeviceBuffer(const CudaDeviceBuffer& other) { copy_from(other); }
+  CudaDeviceBuffer(CudaDeviceBuffer&& other) noexcept : ptr_(other.ptr_), size_(other.size_) {
+    other.ptr_ = nullptr;
+    other.size_ = 0;
+  }
+  CudaDeviceBuffer& operator=(const CudaDeviceBuffer& other) {
+    if (this != &other) copy_from(other);
+    return *this;
+  }
+  CudaDeviceBuffer& operator=(CudaDeviceBuffer&& other) noexcept {
+    if (this != &other) {
+      free_();
+      ptr_ = other.ptr_;
+      size_ = other.size_;
+      other.ptr_ = nullptr;
+      other.size_ = 0;
+    }
+    return *this;
+  }
+  ~CudaDeviceBuffer() { free_(); }
+
+  void resize(size_t n) {
+    if (n == size_) return;
+    free_();
+    size_ = n;
+    if (size_ > 0) {
+      ONIKA_CU_CHECK_ERRORS(ONIKA_CU_MALLOC(&ptr_, sizeof(T) * size_));
+    }
+  }
+
+  size_t size() const { return size_; }
+  T* data() { return ptr_; }
+  const T* data() const { return ptr_; }
+
+ private:
+  void copy_from(const CudaDeviceBuffer& other) {
+    resize(other.size_);
+    if (size_ > 0) {
+      ONIKA_CU_CHECK_ERRORS(ONIKA_CU_MEMCPY(ptr_, other.ptr_, sizeof(T) * size_));
+    }
+  }
+
+  void free_() {
+    if (ptr_ != nullptr) {
+      ONIKA_CU_CHECK_ERRORS(ONIKA_CU_FREE(ptr_));
+      ptr_ = nullptr;
+    }
+    size_ = 0;
+  }
+};
+
+template <typename T>
+using vector_t = CudaDeviceBuffer<T>;
+#else
+// No GPU support compiled in: a plain std::vector is host memory, directly usable by MPI and by
+// the OpenMP pack/unpack kernels, so there is no need for any CUDA-specific allocator here.
+template <typename T>
+using vector_t = std::vector<T>;
+#endif
+
+// A send or receive communication buffer with its destination/tag and the box it covers.
 template <int Components>
 struct LBMComm {
-  int dest_ = -1;  ///< The destination process ID.
-  int tag_ = 0;    ///< The MPI communication tag.
+  int dest_ = -1;
+  int tag_ = 0;
   Box3D box_;
-  vector_t<double> data_;  ///< The communication buffer.
+  vector_t<double> data_;
 
-  // used for debugging
   void debug_print_comm() {
     onika::lout << "Dest: " << dest_ << " Tag: " << tag_ << " Data Size: " << data_.size() << std::endl;
     onika::lout << "Box: " << std::endl;
     box_.print();
   }
 
-  /**
-   * @brief Constructor for the comm struct.
-   *
-   * @param dest The destination process ID.
-   * @param tag The MPI communication tag.
-   * @param b The communication box.
-   */
   LBMComm(const int dest, const int tag, const Box3D& b) : dest_(dest), tag_(tag), box_(b), data_() {
     int size = b.number_of_points();
     allocate(size);
   }
 
-  // default
   LBMComm() {}
 
-  /**
-   * @brief Get the size of the data buffer.
-   * @return The size of the data buffer.
-   */
-  int get_size() { return onika::cuda::vector_size(data_); }
-
-  /**
-   * @brief Get the destination process ID.
-   * @return The destination process ID.
-   */
+  int get_size() { return static_cast<int>(data_.size()); }
   int get_dest() { return dest_; }
-
-  /**
-   * @brief Get the MPI communication tag.
-   * @return The MPI communication tag.
-   */
   int get_tag() { return tag_; }
-
-  /**
-   * @brief Get the communication box.
-   * @return Reference to the communication box.
-   */
   Box3D& get_box() { return box_; }
-
-  /**
-   * @brief Get a pointer to the data buffer.
-   * @return Pointer to the data buffer.
-   */
-  double* get_data() { return onika::cuda::vector_data(data_); }
-
-  /**
-   * @brief Allocate memory for the data buffer.
-   * @param size The size of the data buffer.
-   */
+  double* get_data() { return data_.data(); }
   void allocate(int size) { data_.resize(size * Components); }
 };
 
-/**
- * @brief A container for ghost cell communication consisting of send and receive communications.
- * @tparam Components The number of data elements per point.
- * @tparam DIM The dimension of the communication box.
- */
+// A ghost cell exchange: the send buffer to a neighbor and the matching recv buffer from it.
 template <int Components>
 struct LBMGhostComm {
-  LBMComm<Components> send_;  ///< The send communication.
-  LBMComm<Components> recv_;  ///< The receive communication.
+  LBMComm<Components> send_;
+  LBMComm<Components> recv_;
 
   LBMGhostComm() {}
-  /**
-   * @brief Constructor for the LBMGhostComm struct.
-   * @param s The send communication.
-   * @param r The receive communication.
-   */
   LBMGhostComm(LBMComm<Components>& s, LBMComm<Components>& r) : send_(s), recv_(r) {}
 
   // used for debugging
