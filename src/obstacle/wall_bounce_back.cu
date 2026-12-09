@@ -35,6 +35,7 @@ under the License.
 #include <hippoLBM/grid/fields.hpp>
 #include <hippoLBM/grid/grid_region.hpp>
 #include <hippoLBM/grid/make_variant_operator.hpp>
+#include <hippoLBM/grid/update_ghost.hpp>
 #include <hippoLBM/obstacle/obstacles.hpp>
 
 // impl
@@ -69,6 +70,12 @@ class WallBounceBack : public OperatorNode {
     // get fields
     const int* const pobst = data.obstacles();
     FieldView<Q> pf = data.distributions();
+
+    // wall nodes read post-collision values of neighboring ghost nodes
+    if (domain->ghost_manager().get_size() > 0) {
+      auto par_exec_ctx = [this](const char* exec_name) { return this->parallel_execution_context(exec_name); };
+      update_ghost(*domain, pf, par_exec_ctx);
+    }
 
     // define functors
     wall_bounce_back<Q> func = {Grid, pobst, pf};

@@ -9,7 +9,7 @@
 #include <hippoLBM/core/box3d.hpp>
 #include <hippoLBM/core/point3d.hpp>
 #include <hippoLBM/grid/comm.hpp>
-#include <hippoLBM/grid/operator_ghost_manager.hpp>
+#include <hippoLBM/grid/grid.hpp>
 #include <hippoLBM/grid/packers.hpp>
 #include <iostream>
 #include <limits>
@@ -50,6 +50,7 @@ struct LBMGhostManager {
   std::vector<LBMGhostComm<Components>> data_;
   std::vector<MPI_Request> request_;
   int count_request_ = 0;
+  MPI_Comm comm_ = MPI_COMM_WORLD;  ///< Communicator of the destination ranks.
 
   void debug_print_comm() {
     onika::lout << "Debug Print Comms, number of comms" << data_.size() << " Components: " << Components << std::endl;
@@ -76,7 +77,7 @@ struct LBMGhostManager {
 
   void do_recv() {
     int mpi_rank;
-    MPI_Comm_rank(MPI_COMM_WORLD, &mpi_rank);
+    MPI_Comm_rank(comm_, &mpi_rank);
     count_request_ = 0;
 #ifdef PRINT_DEBUG_MPI
     std::cout << "Number of messages " << this->data_.size() << std::endl;
@@ -89,11 +90,11 @@ struct LBMGhostManager {
                 << std::endl;
 #endif
       // bool do_recv = !((send.get_tag() == recv.get_tag()) && (send.get_dest() == recv.get_dest()));
-      bool do_recv = !(recv.get_dest() == mpi_rank);
+      bool do_recv = nb_bytes > 0 && recv.get_dest() != mpi_rank;
       if (do_recv)  // NOT (periodic case && himself)
       {
-        MPI_Irecv(recv.get_data(), ghost_comm_mpi_count(nb_bytes), MPI_CHAR, recv.get_dest(), recv.get_tag(),
-                  MPI_COMM_WORLD, &(this->request_[count_request_++]));
+        MPI_Irecv(recv.get_data(), ghost_comm_mpi_count(nb_bytes), MPI_CHAR, recv.get_dest(), recv.get_tag(), comm_,
+                  &(this->request_[count_request_++]));
       }
     }
   }
@@ -102,6 +103,7 @@ struct LBMGhostManager {
   void do_unpack(FieldView<Components>& mesh, Box3D& mesh_box, ParExecCtxFunc& par_exec_ctx) {
     for (auto& it : this->data_) {
       auto& recv = it.recv_;
+      if (recv.get_size() == 0) continue;
       // Wrap data
       FieldView<Components> wrecv = {recv.get_data(), uint64_t(recv.get_size() / Components)};
       // Define kernel
@@ -121,10 +123,11 @@ struct LBMGhostManager {
   template <typename ParExecCtxFunc>
   void do_pack_send(FieldView<Components>& mesh, Box3D& mesh_box, ParExecCtxFunc& par_exec_ctx) {
     int mpi_rank;
-    MPI_Comm_rank(MPI_COMM_WORLD, &mpi_rank);
+    MPI_Comm_rank(comm_, &mpi_rank);
 
     for (auto& it : this->data_) {
       auto& send = it.send_;
+      if (send.get_size() == 0) continue;
       // Wrap data
       FieldView<Components> wsend = {send.get_data(), uint64_t(send.get_size() / Components)};
       // Define kernel
@@ -144,13 +147,13 @@ struct LBMGhostManager {
       auto& send = it.send_;
       auto& recv = it.recv_;
       uint64_t nb_bytes = send.get_size() * sizeof(double);
-      // if((send.get_tag() == recv.get_tag()) && (send.get_dest() == recv.get_dest())) // periodic case && himself
-      if (mpi_rank == recv.get_dest())  // periodic case && himself
+      if (nb_bytes == 0) continue;
+      if (mpi_rank == send.get_dest())  // periodic self-communication
       {
         ONIKA_CU_MEMCPY(recv.get_data(), send.get_data(), nb_bytes);  // cudaMemcpyDefault, 0 /** default stream */);
       } else {
-        MPI_Isend(send.get_data(), ghost_comm_mpi_count(nb_bytes), MPI_CHAR, send.get_dest(), send.get_tag(),
-                  MPI_COMM_WORLD, &(this->request_[count_request_++]));
+        MPI_Isend(send.get_data(), ghost_comm_mpi_count(nb_bytes), MPI_CHAR, send.get_dest(), send.get_tag(), comm_,
+                  &(this->request_[count_request_++]));
       }
     }
   }

@@ -98,8 +98,8 @@ using vector_t = std::vector<T>;
 // A send or receive communication buffer with its destination/tag and the box it covers.
 template <int Components>
 struct LBMComm {
-  int dest_;
-  int tag_;
+  int dest_ = -1;
+  int tag_ = 0;
   Box3D box_;
   vector_t<double> data_;
 

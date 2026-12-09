@@ -18,6 +18,8 @@ under the License.
  */
 
 #include <mpi.h>
+
+#include <algorithm>
 // onika
 #include <onika/cuda/cuda.h>
 #include <onika/log.h>
@@ -91,9 +93,12 @@ class PreBounceBack : public OperatorNode {
     }
     const auto& coord = domain->MPI_coord_;
     const auto& ndims = domain->MPI_grid_size_;
-    const bool at_boundary = coord.i == 0 || coord.i == ndims.i - 1 || coord.j == 0 || coord.j == ndims.j - 1 ||
-                             coord.k == 0 || coord.k == ndims.k - 1;
-    if (!at_boundary) return;  // interior rank in a multi-rank run: nothing to do here, this is expected
+    const auto& planes = domain->bounce_back_planes_;
+    const bool any_plane = std::any_of(planes.begin(), planes.end(), [](bool b) { return b; });
+    const bool at_active_plane = (planes[0] && coord.i == 0) || (planes[1] && coord.i == ndims.i - 1) ||
+                                 (planes[2] && coord.j == 0) || (planes[3] && coord.j == ndims.j - 1) ||
+                                 (planes[4] && coord.k == 0) || (planes[5] && coord.k == ndims.k - 1);
+    if (any_plane && !at_active_plane) return;
     lout << "[Error, pre_bounce_back], no bounce-back plane has any data to process on this rank, although it sits "
             "on a domain boundary: this operator should not be running unless at least one plane was declared "
             "(domain: bounce_back_planes, or add_bounce_back_bcs). If that boundary is intentionally handled by "

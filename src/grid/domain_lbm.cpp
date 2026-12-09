@@ -39,6 +39,7 @@ using namespace onika;
 using namespace scg;
 using onika::math::AABB;
 using BoolVector = std::vector<bool>;
+using IntVectors = std::vector<std::vector<int>>;
 
 template <int Q>
 class InitDomainLBM : public OperatorNode {
@@ -55,6 +56,14 @@ class InitDomainLBM : public OperatorNode {
            DocString{"Named planes (plan_xy_0, plan_xy_l, plan_xz_0, plan_xz_l, plan_yz_0, plan_yz_l) where a "
                      "bounce-back wall boundary condition is applied. Each named plane's dimension must not be "
                      "periodic."});
+  ADD_SLOT(std::string, load_balancing_method, INPUT, std::string("cartesian"),
+           DocString{"Domain decomposition: cartesian, rcb (uniform weights) or user (see subdomains)."});
+  ADD_SLOT(onika::math::IJK, mpi_dims, INPUT, (onika::math::IJK{0, 0, 0}),
+           DocString{"cartesian: MPI ranks per dimension, 0 = automatic."});
+  ADD_SLOT(IntVectors, subdomain_sizes, INPUT, IntVectors{},
+           DocString{"cartesian: 3 lists of subdomain sizes (in nodes) along x, y and z. An empty list = uniform."});
+  ADD_SLOT(IntVectors, subdomains, INPUT, IntVectors{},
+           DocString{"user: one [i0, j0, k0, i1, j1, k1] per MPI rank, in nodes, upper bound excluded."});
   ADD_SLOT(bool, has_bounce_back, OUTPUT,
            DocString{"True if at least one bounce_back_plane is declared. Used as a condition to skip "
                      "pre_bounce_back/post_bounce_back entirely otherwise."});
@@ -73,6 +82,11 @@ class InitDomainLBM : public OperatorNode {
 		- bounce_back_planes [string list] : Named planes (plan_xy_0, plan_xy_l, plan_xz_0, plan_xz_l,
 		  plan_yz_0, plan_yz_l) where a bounce-back wall boundary condition is applied. Each plane's
 		  dimension must not be periodic. Default: none.
+		- load_balancing_method [string] : cartesian (default), rcb or user. Usually set in global.
+		- mpi_dims [IJK] : cartesian, MPI ranks per dimension (0 = automatic).
+		- subdomain_sizes [int lists] : cartesian, subdomain sizes in nodes along x, y, z.
+		- subdomains [int lists] : user, one box [i0,j0,k0,i1,j1,k1] per rank (nodes, i1 excluded).
+		  Grid nodes per dimension: cell_dims (periodic) or cell_dims+1.
 
 		YAML example:
 
@@ -84,7 +98,30 @@ class InitDomainLBM : public OperatorNode {
 		   periodic: [true, true, false]
 		   bounce_back_planes: [plan_xy_0, plan_xy_l]
 		   tolerance: 1e-6
+		   load_balancing_method: cartesian
+		   subdomain_sizes: [[30, 71], [], []]   # 2 ranks along x
 		)EOF";
+  }
+
+  SubGridConfig make_decomposition(const GridConfig& grid) {
+    const std::string& method = *load_balancing_method;
+    if (method == "cartesian") {
+      std::array<std::vector<int>, 3> sizes;
+      if (!subdomain_sizes->empty() && subdomain_sizes->size() != 3) {
+        decomposition_abort("subdomain_sizes needs 3 lists (x, y, z).");
+      }
+      for (size_t d = 0; d < subdomain_sizes->size(); d++) sizes[d] = (*subdomain_sizes)[d];
+      return load_balancing(grid, *mpi, true, *mpi_dims, sizes);
+    }
+    if (method == "user") {
+      std::vector<Block> blocks;
+      for (auto& b : *subdomains) {
+        if (b.size() != 6) decomposition_abort("each subdomain needs 6 values [i0, j0, k0, i1, j1, k1].");
+        blocks.push_back({{b[0], b[1], b[2]}, {b[3], b[4], b[5]}});
+      }
+      return make_subgrid(grid, *mpi, blocks, grid_spacing(grid));
+    }
+    return default_balancing(grid, *mpi, method);
   }
 
   inline void execute() final {
@@ -154,7 +191,7 @@ class InitDomainLBM : public OperatorNode {
       MPI_Abort(MPI_COMM_WORLD, EXIT_FAILURE);
     }
 
-    SubGridConfig sub_grid = load_balancing(grid, *mpi);
+    SubGridConfig sub_grid = make_decomposition(grid);
     *domain = make_domain<Q>(grid, sub_grid);
   }
 };
