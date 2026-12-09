@@ -4,7 +4,6 @@ do_domain:
      cell_dims: [40, 20, 20]
      periodic: [false, true, true]
      bounce_back_planes: [plan_yz_0, plan_yz_l]
-     decomposition: rcb
 
 set_lbm_parameters:
   - lbm_parameters:
@@ -26,6 +25,8 @@ start_iteration:
   - set_distribution:
      value: 1.2
      bounds: [[0,0,0], [0.01,0.05,0.05]]
+
+rebalance_lbm:
   - rebalance:
      obstacle_weight: 0.333
      imbalance_threshold: 1.02
@@ -46,3 +47,5 @@ checker_op:
 global:
    simulation_paraview_freq: -1
    simulation_end_iteration: 150
+   simulation_rebalance_freq: 1
+   load_balancing_method: rcb

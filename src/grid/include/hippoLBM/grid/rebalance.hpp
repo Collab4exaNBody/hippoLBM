@@ -171,16 +171,17 @@ inline double imbalance(const std::vector<double>& loads) {
   return sum > 0 ? max_load * double(loads.size()) / sum : 1.0;
 }
 
-/// Rebuilds the domain on `blocks` and migrates the fields.
+/// Rebuilds the domain on `blocks` and migrates the fields. cart_dims: process grid if blocks is Cartesian.
 template <int Q>
-inline void repartition(LBMDomain<Q>& domain, LBMFields<Q>& fields, const std::vector<Block>& blocks) {
+inline void repartition(LBMDomain<Q>& domain, LBMFields<Q>& fields, const std::vector<Block>& blocks,
+                        const int3d* cart_dims = nullptr) {
   GridConfig grid;
   grid.dims_ = convert<onika::math::IJK>(domain.domain_size_);
   grid.bounds_ = domain.bounds_;
   grid.periodic_ = domain.periodic_;
   grid.bounce_back_planes_ = domain.bounce_back_planes_;
 
-  SubGridConfig subgrid = make_subgrid(grid, domain.comm_, blocks, domain.dx());
+  SubGridConfig subgrid = make_subgrid(grid, domain.comm_, blocks, domain.dx(), cart_dims);
   LBMDomain<Q> new_domain = make_domain<Q>(grid, subgrid);
 
   LBMFields<Q> new_fields;

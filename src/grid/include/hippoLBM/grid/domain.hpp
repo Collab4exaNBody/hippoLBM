@@ -40,6 +40,7 @@ struct LBMDomain {
   std::vector<Block> blocks_;       //< Subdomain of every rank.
   MPI_Comm comm_ = MPI_COMM_WORLD;  //< Communicator indexing blocks_.
   std::array<bool, 2 * DIM_MAX> bounce_back_planes_{};  //< Active bounce-back planes.
+  bool cartesian_ = true;                               //< True if blocks_ is a Cartesian partition.
 
   LBMDomain() : domain_size_{0, 0, 0}, MPI_coord_{0, 0, 0}, MPI_grid_size_{1, 1, 1}, periodic_{false, false, false} {};
 

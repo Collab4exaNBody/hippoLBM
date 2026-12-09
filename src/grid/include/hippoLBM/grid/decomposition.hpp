@@ -316,6 +316,40 @@ inline std::vector<Block> rcb_partition(const int3d& dims, int nranks, int min_s
   return blocks;
 }
 
+/// Sizes of n slabs of a weight profile h of length L, balancing the weight (each slab >= min_size).
+inline std::vector<int> balanced_slabs(const double* h, int L, int n, int min_size) {
+  if (L < n * min_size) decomposition_abort("cannot cut " + std::to_string(L) + " nodes into " + std::to_string(n) + " slabs.");
+  std::vector<double> cumul(L + 1, 0.0);
+  for (int i = 0; i < L; i++) cumul[i + 1] = cumul[i] + h[i];
+  std::vector<int> sizes(n);
+  int prev = 0;
+  for (int k = 1; k < n; k++) {
+    const double target = cumul[L] * double(k) / double(n);
+    int best = prev + min_size;
+    for (int c = best; c <= L - (n - k) * min_size; c++) {
+      if (std::abs(cumul[c] - target) < std::abs(cumul[best] - target)) best = c;
+    }
+    sizes[k - 1] = best - prev;
+    prev = best;
+  }
+  sizes[n - 1] = L - prev;
+  return sizes;
+}
+
+/// Cartesian partition on a rank_dims process grid, with slab sizes balancing the weight along each dimension.
+inline std::vector<Block> weighted_cartesian_partition(const int3d& dims, int nranks, const int3d& rank_dims,
+                                                       int min_size, const RCBProfile& profile) {
+  const Block whole = {{0, 0, 0}, dims};
+  const std::vector<double> prof = profile({whole, whole, whole}, {0, 1, 2});
+  std::array<std::vector<int>, 3> sizes;
+  size_t offset = 0;
+  for (int d = 0; d < 3; d++) {
+    sizes[d] = balanced_slabs(prof.data() + offset, dims[d], rank_dims[d], min_size);
+    offset += dims[d];
+  }
+  return cartesian_partition(dims, nranks, rank_dims, sizes);
+}
+
 /// Makes all ranks use rank 0's blocks.
 inline void broadcast_blocks(MPI_Comm comm, std::vector<Block>& blocks) {
   static_assert(sizeof(Block) == 6 * sizeof(int));

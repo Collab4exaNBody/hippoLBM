@@ -24,6 +24,20 @@ post_stream_bcs:
 boundary_conditions: nop
 start_iteration: nop
 
+# override to set the weights, e.g. - rebalance: { obstacle_weight: 0.333 }
+rebalance_lbm:
+  - rebalance
+
+trigger_rebalance:
+  rebind: { freq: simulation_rebalance_freq , result: trigger_rebalance }
+  body:
+    - nth_timestep: { first: false }
+
+rebalance_if_triggered:
+  condition: trigger_rebalance
+  body:
+    - rebalance_lbm
+
 end_iteration:
   body:
     - trigger_dump_paraview
@@ -43,6 +57,8 @@ compute_loop:
   name: loop
   condition: compute_loop_continue
   body:
+  - trigger_rebalance
+  - rebalance_if_triggered
   - start_iteration
   - compute_macro_variables
   - collision

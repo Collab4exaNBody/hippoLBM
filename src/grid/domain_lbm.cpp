@@ -56,7 +56,7 @@ class InitDomainLBM : public OperatorNode {
            DocString{"Named planes (plan_xy_0, plan_xy_l, plan_xz_0, plan_xz_l, plan_yz_0, plan_yz_l) where a "
                      "bounce-back wall boundary condition is applied. Each named plane's dimension must not be "
                      "periodic."});
-  ADD_SLOT(std::string, decomposition, INPUT, std::string("cartesian"),
+  ADD_SLOT(std::string, load_balancing_method, INPUT, std::string("cartesian"),
            DocString{"Domain decomposition: cartesian, rcb (uniform weights) or user (see subdomains)."});
   ADD_SLOT(onika::math::IJK, mpi_dims, INPUT, (onika::math::IJK{0, 0, 0}),
            DocString{"cartesian: MPI ranks per dimension, 0 = automatic."});
@@ -82,7 +82,7 @@ class InitDomainLBM : public OperatorNode {
 		- bounce_back_planes [string list] : Named planes (plan_xy_0, plan_xy_l, plan_xz_0, plan_xz_l,
 		  plan_yz_0, plan_yz_l) where a bounce-back wall boundary condition is applied. Each plane's
 		  dimension must not be periodic. Default: none.
-		- decomposition [string] : cartesian (default), rcb or user.
+		- load_balancing_method [string] : cartesian (default), rcb or user. Usually set in global.
 		- mpi_dims [IJK] : cartesian, MPI ranks per dimension (0 = automatic).
 		- subdomain_sizes [int lists] : cartesian, subdomain sizes in nodes along x, y, z.
 		- subdomains [int lists] : user, one box [i0,j0,k0,i1,j1,k1] per rank (nodes, i1 excluded).
@@ -98,13 +98,13 @@ class InitDomainLBM : public OperatorNode {
 		   periodic: [true, true, false]
 		   bounce_back_planes: [plan_xy_0, plan_xy_l]
 		   tolerance: 1e-6
-		   decomposition: cartesian
+		   load_balancing_method: cartesian
 		   subdomain_sizes: [[30, 71], [], []]   # 2 ranks along x
 		)EOF";
   }
 
   SubGridConfig make_decomposition(const GridConfig& grid) {
-    const std::string& method = *decomposition;
+    const std::string& method = *load_balancing_method;
     if (method == "cartesian") {
       std::array<std::vector<int>, 3> sizes;
       if (!subdomain_sizes->empty() && subdomain_sizes->size() != 3) {
@@ -113,7 +113,6 @@ class InitDomainLBM : public OperatorNode {
       for (size_t d = 0; d < subdomain_sizes->size(); d++) sizes[d] = (*subdomain_sizes)[d];
       return load_balancing(grid, *mpi, true, *mpi_dims, sizes);
     }
-    if (method == "rcb") return rcb_balancing(grid, *mpi);
     if (method == "user") {
       std::vector<Block> blocks;
       for (auto& b : *subdomains) {
@@ -122,7 +121,7 @@ class InitDomainLBM : public OperatorNode {
       }
       return make_subgrid(grid, *mpi, blocks, grid_spacing(grid));
     }
-    decomposition_abort("unknown decomposition \"" + method + "\" (cartesian, rcb or user).");
+    return default_balancing(grid, *mpi, method);
   }
 
   inline void execute() final {

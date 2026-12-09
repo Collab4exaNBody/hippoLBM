@@ -39,6 +39,8 @@ class RebalanceLBM : public OperatorNode {
   ADD_SLOT(LBMDomain<Q>, domain, INPUT_OUTPUT, REQUIRED, DocString{"The LBM domain."});
   ADD_SLOT(LBMFields<Q>, fields, INPUT_OUTPUT, REQUIRED, DocString{"The LBM fields, migrated to the new partition."});
   ADD_SLOT(LBMGridRegion, grid_region, INPUT_OUTPUT, REQUIRED, DocString{"Traversals, rebuilt on the new partition."});
+  ADD_SLOT(std::string, load_balancing_method, INPUT, std::string("cartesian"),
+           DocString{"cartesian: keeps the process grid, balances slab sizes. rcb: weighted RCB. user: no rebalancing."});
   ADD_SLOT(double, fluid_weight, INPUT, 1.0, DocString{"Cost of a fluid node."});
   ADD_SLOT(double, obstacle_weight, INPUT, 1.0, DocString{"Cost of an obstacle node."});
   ADD_SLOT(double, imbalance_threshold, INPUT, 1.0,
@@ -47,9 +49,10 @@ class RebalanceLBM : public OperatorNode {
 
   inline std::string documentation() const final {
     return R"EOF(
-    Rebalances the subdomains with a weighted recursive coordinate bisection (RCB)
-    and migrates the fields (f, density, flux, obstacle flags) to the new partition.
+    Rebalances the subdomains (load_balancing_method: cartesian or rcb) and migrates
+    the fields (f, density, flux, obstacle flags) to the new partition.
     Node weight: fluid_weight, or obstacle_weight for obstacle nodes.
+    Called every simulation_rebalance_freq iterations by the default compute loop.
 
     YAML example:
 
@@ -61,6 +64,11 @@ class RebalanceLBM : public OperatorNode {
   }
 
   inline void execute() final {
+    const std::string& method = *load_balancing_method;
+    if (method == "user") return;
+    if (method != "cartesian" && method != "rcb") {
+      decomposition_abort("unknown load_balancing_method \"" + method + "\" (cartesian, rcb or user).");
+    }
     LBMDomain<Q>& dom = *domain;
     MPI_Comm comm = dom.comm_;
     int rank, size;
@@ -83,8 +91,16 @@ class RebalanceLBM : public OperatorNode {
       return;
     }
 
-    std::vector<Block> blocks =
-        rcb_partition(dom.domain_size_, size, G.ghost_layer_, distributed_profile(comm, owned, weight));
+    const RCBProfile profile = distributed_profile(comm, owned, weight);
+    std::vector<Block> blocks;
+    int3d rank_dims = {0, 0, 0};
+    if (method == "rcb") {
+      blocks = rcb_partition(dom.domain_size_, size, G.ghost_layer_, profile);
+    } else {
+      if (dom.cartesian_) rank_dims = convert<int3d>(dom.MPI_grid_size_);
+      else MPI_Dims_create(size, 3, rank_dims.data());
+      blocks = weighted_cartesian_partition(dom.domain_size_, size, rank_dims, G.ghost_layer_, profile);
+    }
     broadcast_blocks(comm, blocks);
 
     const std::vector<double> new_loads = block_loads(comm, blocks, owned, weight);
@@ -92,7 +108,7 @@ class RebalanceLBM : public OperatorNode {
     if (*verbose) {
       lout << "[rebalance] old partition:" << std::endl;
       print_partition(dom.blocks_, old_loads);
-      lout << "[rebalance] new partition (RCB):" << std::endl;
+      lout << "[rebalance] new partition (" << method << "):" << std::endl;
       print_partition(blocks, new_loads);
     }
     if (blocks == dom.blocks_ || new_imbalance >= old_imbalance) {
@@ -100,7 +116,7 @@ class RebalanceLBM : public OperatorNode {
       return;
     }
 
-    repartition(dom, *fields, blocks);
+    repartition(dom, *fields, blocks, method == "cartesian" ? &rank_dims : nullptr);
     LBMGridRegion traversal;
     traversal.build_traversal(dom.grid(), dom.MPI_coord_, dom.MPI_grid_size_);
     *grid_region = traversal;

@@ -50,6 +50,8 @@ class ReadDumpLBM : public OperatorNode {
   ADD_SLOT(std::vector<bool>, periodic, INPUT, OPTIONAL,
            DocString{"If set, use this periodicity instead of the checkpoint's."});
 
+  ADD_SLOT(std::string, load_balancing_method, INPUT, std::string("cartesian"),
+           DocString{"Domain decomposition: cartesian or rcb."});
   ADD_SLOT(LBMDomain<Q>, domain, OUTPUT,
            DocString{"The domain rebuilt from the checkpoint's grid, bounds, and periodicity."});
   ADD_SLOT(LBMFields<Q>, fields, OUTPUT,
@@ -114,7 +116,7 @@ class ReadDumpLBM : public OperatorNode {
     grid.bounds_.bmax = {header.bounds_bmax_[0], header.bounds_bmax_[1], header.bounds_bmax_[2]};
     grid.periodic_ = periodic_flags;
 
-    SubGridConfig sub_grid = load_balancing(grid, *mpi);
+    SubGridConfig sub_grid = default_balancing(grid, *mpi, *load_balancing_method);
     *domain = make_domain<Q>(grid, sub_grid);
 
     resize_lbm_fields<Q>(*domain, *fields);

@@ -63,6 +63,7 @@ struct SubGridConfig {
   MPI_Comm comm_ = MPI_COMM_WORLD;    ///< Communicator indexing blocks_.
   int rank_ = 0;                      ///< Rank of this process in comm_.
   std::vector<Block> blocks_;         ///< Subdomain of every rank (global node indices).
+  bool cartesian_ = false;            ///< True if blocks_ is a Cartesian partition.
   onika::math::Vec3d offset_;                           ///< Offset of the subgrid relative to the global origin.
   onika::math::GridBlock block_;                        ///< Local block of cells owned by this subgrid.
   std::array<bool, hippoLBMGridConfig::dim> periodic_;  ///< Periodicity flags along each axis.
@@ -240,6 +241,7 @@ LBMDomain<Q> make_domain(const GridConfig grid, const SubGridConfig& subgrid) {
   domain.blocks_ = subgrid.blocks_;
   domain.comm_ = subgrid.comm_;
   domain.bounce_back_planes_ = subgrid.bounce_back_planes_;
+  domain.cartesian_ = subgrid.cartesian_;
   return domain;
 }
 
@@ -291,6 +293,7 @@ inline SubGridConfig make_subgrid(const GridConfig& grid, MPI_Comm comm, const s
   res.bounce_back_planes_ = grid.bounce_back_planes_;
   res.block_ = {convert<onika::math::IJK>(me.lo), convert<onika::math::IJK>(me.hi)};
   res.offset_ = grid.bounds_.bmin + convert<onika::math::IJK>(me.lo) * dx;
+  res.cartesian_ = cart_dims != nullptr;
 
   if (cart_dims) {
     const int3d& n = *cart_dims;
@@ -329,5 +332,12 @@ inline SubGridConfig rcb_balancing(const GridConfig& grid, MPI_Comm comm, bool u
   MPI_Comm_size(comm, &mpi_size);
   auto blocks = rcb_partition(convert<int3d>(grid.dims_), mpi_size, hippoLBMGridConfig::ghost_layer, uniform_profile);
   return make_subgrid(grid, comm, blocks, dx);
+}
+
+/// Partition with uniform weights for a load balancing method (cartesian or rcb).
+inline SubGridConfig default_balancing(const GridConfig& grid, MPI_Comm comm, const std::string& method) {
+  if (method == "cartesian") return load_balancing(grid, comm);
+  if (method == "rcb") return rcb_balancing(grid, comm);
+  decomposition_abort("unknown load_balancing_method \"" + method + "\" (cartesian or rcb).");
 }
 }  // namespace hippoLBM
