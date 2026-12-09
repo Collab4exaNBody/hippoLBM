@@ -1,0 +1,51 @@
+do_domain:
+  - domain:
+     bounds: [[0,0,0],[0.1,0.05,0.05]]
+     cell_dims: [40, 20, 20]
+     periodic: [false, true, true]
+     bounce_back_planes: [plan_yz_0, plan_yz_l]
+
+set_lbm_parameters:
+  - lbm_parameters:
+     Fext: [0,0,0]
+     nuth: 1e-4
+
+set_obstacles:
+  - register_solid_ball:
+     id: 0
+     center: [0.03, 0.02, 0.025]
+     radius: 0.009
+
+set_distributions:
+  - set_distribution:
+     value: 1.0
+     bounds: [[0,0,0], [0.1,0.05,0.05]]
+
+start_iteration:
+  - set_distribution:
+     value: 1.2
+     bounds: [[0,0,0], [0.01,0.05,0.05]]
+
+rebalance_lbm:
+  - rebalance:
+     obstacle_weight: 0.333
+     imbalance_threshold: 1.02
+
+collision: mrt
+
+pre_stream_bcs:
+  - pre_bounce_back_if_needed
+  - wall_bounce_back
+
+checker_op:
+  - check_macro_quantities:
+     density: 18795.039679
+     tol: 1e-5
+     vmin: 0.00
+     vmax: 1.41e-02
+
+global:
+   simulation_paraview_freq: -1
+   simulation_end_iteration: 150
+   simulation_rebalance_freq: 1
+   load_balancing_method: rcb

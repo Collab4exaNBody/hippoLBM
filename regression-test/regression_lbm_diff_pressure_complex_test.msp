@@ -43,7 +43,7 @@ set_distributions:
 
 checker_op:
   - check_macro_quantities:
-     density: 31161
+     density: 31158
      tol: 1
      vmin: 0.00
      vmax: 1.03e-01

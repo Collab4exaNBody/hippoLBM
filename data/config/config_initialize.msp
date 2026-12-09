@@ -48,6 +48,8 @@ global:
    compute_loop_continue: true
    simulation_paraview_freq: -1
    simulation_dump_freq: -1
+   simulation_rebalance_freq: -1
+   load_balancing_method: cartesian
    simulation_analysis_freq: -1
    simulation_print_log_freq: 1
    simulation_end_iteration: 10
